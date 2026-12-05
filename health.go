@@ -84,10 +84,32 @@ func (h *HealthCheck) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
+// ServeMetrics exposes MQTT liveness in Prometheus text format, so an alert can
+// use a longer threshold than /healthz (a parked car may be polled only daily).
+func (h *HealthCheck) ServeMetrics(w http.ResponseWriter, r *http.Request) {
+	h.mu.RLock()
+	lastMsg := h.lastMessageTime
+	h.mu.RUnlock()
+
+	var last float64
+	if !lastMsg.IsZero() {
+		last = float64(lastMsg.UnixMilli()) / 1000
+	}
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	fmt.Fprintf(w, "# HELP saic2postgresql_last_mqtt_message_timestamp_seconds Unix time of the last MQTT message under the topic prefix, 0 if none since start.\n")
+	fmt.Fprintf(w, "# TYPE saic2postgresql_last_mqtt_message_timestamp_seconds gauge\n")
+	fmt.Fprintf(w, "saic2postgresql_last_mqtt_message_timestamp_seconds %.3f\n", last)
+	fmt.Fprintf(w, "# HELP saic2postgresql_start_time_seconds Unix time the process started.\n")
+	fmt.Fprintf(w, "# TYPE saic2postgresql_start_time_seconds gauge\n")
+	fmt.Fprintf(w, "saic2postgresql_start_time_seconds %.3f\n", float64(h.startTime.UnixMilli())/1000)
+}
+
 // StartHealthServer starts the HTTP health endpoint in a goroutine.
 func (h *HealthCheck) StartHealthServer(ctx context.Context, port int) {
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", h)
+	mux.HandleFunc("/metrics", h.ServeMetrics)
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", port),
@@ -95,7 +117,7 @@ func (h *HealthCheck) StartHealthServer(ctx context.Context, port int) {
 	}
 
 	go func() {
-		slog.Info("health endpoint started", "port", port, "path", "/healthz")
+		slog.Info("health endpoint started", "port", port, "paths", "/healthz /metrics")
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("health server error", "error", err)
 		}
