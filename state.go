@@ -93,6 +93,9 @@ type VehicleState struct {
 	SpeedZeroSince *time.Time
 	ChargeStartKwh *float64 // nil if unknown (e.g. charge recovered from before start_kwh was tracked)
 
+	// Required topics seen since startup; no position is stored until all have arrived.
+	seen map[string]bool
+
 	// Dependencies
 	db   *pgxpool.Pool
 	cfg  *Config
@@ -106,7 +109,29 @@ func NewVehicleState(pool *pgxpool.Pool, cfg *Config, osrm *OSRMClient) *Vehicle
 		cfg:          cfg,
 		osrm:         osrm,
 		CurrentState: StateParked,
+		seen:         map[string]bool{},
 	}
+}
+
+// requiredFields must each have been received once before a position is stored.
+// Without them a snapshot would be written with zero location, odometer or SoC,
+// e.g. when the retained refresh/lastVehicleState arrives first after a restart.
+var requiredFields = []string{
+	"location/latitude",
+	"location/longitude",
+	"drivetrain/mileage",
+	"drivetrain/soc",
+}
+
+// missingFields returns the required topics not yet received. Caller holds vs.mu.
+func (vs *VehicleState) missingFields() []string {
+	var missing []string
+	for _, f := range requiredFields {
+		if !vs.seen[f] {
+			missing = append(missing, f)
+		}
+	}
+	return missing
 }
 
 // Recover restores state from the database after a restart.
@@ -128,6 +153,10 @@ func (vs *VehicleState) Recover(ctx context.Context) error {
 func (vs *VehicleState) UpdateField(suffix, value string) {
 	vs.mu.Lock()
 	defer vs.mu.Unlock()
+
+	if _, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+		vs.seen[suffix] = true
+	}
 
 	switch suffix {
 	case "location/latitude":
@@ -176,6 +205,11 @@ func (vs *VehicleState) EvaluateSnapshot(ctx context.Context) {
 	// Single timestamp shared by the position row and any drive/charge start,
 	// so the first position of a drive falls within its [start_date, end_date].
 	now := time.Now()
+
+	if missing := vs.missingFields(); len(missing) > 0 {
+		slog.Info("snapshot skipped, waiting for required fields", "missing", missing)
+		return
+	}
 
 	// Determine car_state
 	carState := vs.determineCarState()
