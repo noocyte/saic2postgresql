@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/noocyte/saic2postgresql/compare/v0.1.4...v0.1.5) (2026-12-05)
+
+
+### Bug Fixes
+
+* don't store a position before location, odometer and SoC have arrived ([#4](https://github.com/noocyte/saic2postgresql/issues/4)) ([ff75d10](https://github.com/noocyte/saic2postgresql/commit/ff75d10bd3287151ef89d693d23f6a1b90ef0d5c))
+
 ## [0.1.4](https://github.com/noocyte/saic2postgresql/compare/v0.1.3...v0.1.4) (2026-11-13)
 
 
