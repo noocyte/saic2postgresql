@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/noocyte/saic2postgresql/compare/v0.1.5...v0.2.0) (2026-12-05)
+
+
+### Features
+
+* /metrics with the time of the last MQTT message ([#6](https://github.com/noocyte/saic2postgresql/issues/6)) ([9b1a504](https://github.com/noocyte/saic2postgresql/commit/9b1a5047dd4e2a7b164a673ee6a0af9846b47a09))
+
 ## [0.1.5](https://github.com/noocyte/saic2postgresql/compare/v0.1.4...v0.1.5) (2026-12-05)
 
 
