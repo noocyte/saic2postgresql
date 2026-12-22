@@ -12,7 +12,7 @@ The SAIC MQTT gateway publishes ~80 individual values per refresh cycle on separ
 - **Tracks drives** — automatically opens/closes drive sessions based on `running` + `speed`
 - **Tracks charges** — automatically opens/closes charge sessions based on `charging` state
 - **Recovers** on restart by checking the database for unclosed drives/charges
-- **Health monitoring** — HTTP `/healthz` endpoint, internal watchdog, and Docker `HEALTHCHECK` for automatic restart on stale MQTT
+- **Health monitoring** — HTTP `/healthz` endpoint, internal watchdog, and Docker `HEALTHCHECK`; a parked, silent car counts as healthy
 
 ## Prerequisites
 
@@ -102,7 +102,7 @@ You should see:
 | `DB_URI` | **Yes** | — | PostgreSQL connection string (include `?sslmode=disable` for local containers) |
 | `DRIVE_END_DEBOUNCE_SECONDS` | No | `180` | Seconds at speed=0 before a drive is ended (avoids splitting drives at traffic lights) |
 | `HEALTH_PORT` | No | `8080` | Port for the HTTP health endpoint |
-| `STALE_MINUTES` | No | `30` | Minutes without MQTT messages before health reports unhealthy |
+| `STALE_MINUTES` | No | `30` | Minutes without MQTT messages during a drive or charge, or without any message since startup, before health reports unhealthy |
 | `OSRM_URL` | No | *(empty = disabled)* | OSRM server URL for map matching (e.g. `http://osrm:5000`) |
 
 ## OSRM Map Matching (optional)
@@ -206,13 +206,23 @@ The service includes three layers of monitoring:
 # From inside the Docker network
 curl http://saic2postgresql:8080/healthz
 
-# Returns 200 when healthy, 503 when stale:
-{"status":"ok","last_message_received":"2026-04-16T22:01:30Z","since_last_message":"45s","uptime":"1h23m"}
+# Returns 200 when healthy, 503 when not:
+{"status":"ok","mqtt_connected":true,"vehicle_state":"parked","last_message_received":"2026-04-16T22:01:30Z","since_last_message":"45s","uptime":"1h23m"}
 ```
+
+| Status | HTTP | Meaning |
+|---|---|---|
+| `ok` | 200 | Connected. A parked car may stay silent for a day, so silence is fine |
+| `starting` | 200 | Connected, no message yet, up for less than `STALE_MINUTES` |
+| `disconnected` | 503 | No MQTT connection, or the subscription failed |
+| `no_messages` | 503 | No message within `STALE_MINUTES` of startup, e.g. a wrong `MQTT_TOPIC_PREFIX` |
+| `stale` | 503 | No message for `STALE_MINUTES` during a drive or charge |
+
+A subscription that dies while the car is parked is not detected here. Alert on `saic2postgresql_last_mqtt_message_timestamp_seconds` from `/metrics` with a threshold of more than a day.
 
 ### Docker HEALTHCHECK
 
-Built into the image — Docker will automatically mark the container as `unhealthy` if no MQTT messages arrive within `STALE_MINUTES`. Combined with `restart: unless-stopped`, the container will be restarted automatically.
+Built into the image — Docker marks the container as `unhealthy` when `/healthz` returns 503. Docker does not restart an unhealthy container by itself.
 
 Check health status:
 
@@ -222,10 +232,10 @@ docker inspect --format='{{.State.Health.Status}}' saic2postgresql
 
 ### Watchdog logging
 
-Every 5 minutes, the service logs its MQTT status. If messages stop arriving, you'll see warnings in the logs:
+Every 5 minutes, the service logs its MQTT status. If something is wrong, you'll see a warning in the logs:
 
 ```
-{"level":"WARN","msg":"watchdog: no MQTT messages received, subscription may be dead","since_last_message":"35m0s","threshold":"30m0s"}
+{"level":"WARN","msg":"watchdog: no MQTT messages during a drive or charge, subscription may be dead","vehicle_state":"driving","since_last_message":"35m0s","uptime":"5h2m0s","threshold":"30m0s"}
 ```
 
 ## Database schema

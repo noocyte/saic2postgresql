@@ -149,6 +149,13 @@ func (vs *VehicleState) Recover(ctx context.Context) error {
 	return nil
 }
 
+// State returns the current state of the state machine.
+func (vs *VehicleState) State() State {
+	vs.mu.Lock()
+	defer vs.mu.Unlock()
+	return vs.CurrentState
+}
+
 // UpdateField routes an MQTT topic suffix to the corresponding struct field.
 func (vs *VehicleState) UpdateField(suffix, value string) {
 	vs.mu.Lock()
