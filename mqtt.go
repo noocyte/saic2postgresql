@@ -75,6 +75,11 @@ func StartMQTT(ctx context.Context, cfg *Config, vs *VehicleState, hc *HealthChe
 		},
 	}
 
+	if cfg.MQTTAuth() {
+		cliCfg.ConnectUsername = cfg.MQTTUsername
+		cliCfg.ConnectPassword = []byte(cfg.MQTTPassword)
+	}
+
 	cm, err := autopaho.NewConnection(ctx, cliCfg)
 	if err != nil {
 		return fmt.Errorf("creating MQTT connection: %w", err)

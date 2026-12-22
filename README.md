@@ -96,6 +96,8 @@ You should see:
 | Environment Variable | Required | Default | Description |
 |---|---|---|---|
 | `MQTT_BROKER` | No | `tcp://mqtt:1883` | MQTT broker address |
+| `MQTT_USERNAME` | No | *(empty = anonymous)* | MQTT username |
+| `MQTT_PASSWORD` | No | *(empty)* | MQTT password; only used when `MQTT_USERNAME` is set |
 | `MQTT_TOPIC_PREFIX` | **Yes** | — | Vehicle topic prefix, e.g. `saic/user@email.com/vehicles/VIN` |
 | `DB_URI` | **Yes** | — | PostgreSQL connection string (include `?sslmode=disable` for local containers) |
 | `DRIVE_END_DEBOUNCE_SECONDS` | No | `180` | Seconds at speed=0 before a drive is ended (avoids splitting drives at traffic lights) |
