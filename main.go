@@ -46,6 +46,7 @@ func main() {
 	slog.Info("config loaded",
 		"mqtt_broker", cfg.MQTTBroker,
 		"mqtt_topic_prefix", cfg.MQTTTopicPrefix,
+		"mqtt_auth", cfg.MQTTAuth(),
 		"drive_end_debounce_seconds", cfg.DriveEndDebounceSeconds,
 		"health_port", cfg.HealthPort,
 		"stale_minutes", cfg.StaleMinutes,
