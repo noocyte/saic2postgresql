@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/noocyte/saic2postgresql/compare/v0.3.0...v0.3.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* don't report a parked, silent car as unhealthy ([#11](https://github.com/noocyte/saic2postgresql/issues/11)) ([4b35dd7](https://github.com/noocyte/saic2postgresql/commit/4b35dd76a76b672e235a162416465e2fda8e9e9b))
+
 ## [0.3.0](https://github.com/noocyte/saic2postgresql/compare/v0.2.0...v0.3.0) (2026-12-22)
 
 
