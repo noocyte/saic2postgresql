@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/noocyte/saic2postgresql/compare/v0.2.0...v0.3.0) (2026-12-22)
+
+
+### Features
+
+* support MQTT username/password ([#9](https://github.com/noocyte/saic2postgresql/issues/9)) ([d7dc933](https://github.com/noocyte/saic2postgresql/commit/d7dc9337a85f803e223a70241eea9a18c7d19bd1)), closes [#8](https://github.com/noocyte/saic2postgresql/issues/8)
+
 ## [0.2.0](https://github.com/noocyte/saic2postgresql/compare/v0.1.5...v0.2.0) (2026-12-05)
 
 
