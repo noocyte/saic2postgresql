@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/eclipse/paho.golang/autopaho"
@@ -23,6 +24,9 @@ func StartMQTT(ctx context.Context, cfg *Config, vs *VehicleState, hc *HealthChe
 	topicFilter := cfg.MQTTTopicPrefix + "/#"
 	prefix := cfg.MQTTTopicPrefix + "/"
 
+	// Set on every (re)connect; a failed subscribe is not retried by autopaho.
+	var subscribed atomic.Bool
+
 	cliCfg := autopaho.ClientConfig{
 		ServerUrls:                    []*url.URL{serverURL},
 		KeepAlive:                     30,
@@ -35,9 +39,11 @@ func StartMQTT(ctx context.Context, cfg *Config, vs *VehicleState, hc *HealthChe
 					{Topic: topicFilter, QoS: 0},
 				},
 			}); err != nil {
+				subscribed.Store(false)
 				slog.Error("mqtt subscribe failed", "error", err)
 				return
 			}
+			subscribed.Store(true)
 			slog.Info("mqtt subscribed successfully", "topic", topicFilter)
 		},
 		OnConnectError: func(err error) {
@@ -84,6 +90,13 @@ func StartMQTT(ctx context.Context, cfg *Config, vs *VehicleState, hc *HealthChe
 	if err != nil {
 		return fmt.Errorf("creating MQTT connection: %w", err)
 	}
+
+	hc.SetConnectionCheck(func() bool {
+		// Returns at once when connected; otherwise waits for the timeout.
+		checkCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		return cm.AwaitConnection(checkCtx) == nil && subscribed.Load()
+	})
 
 	slog.Info("waiting for MQTT connection", "broker", cfg.MQTTBroker)
 	if err := cm.AwaitConnection(ctx); err != nil {

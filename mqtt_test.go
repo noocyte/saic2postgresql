@@ -26,7 +26,7 @@ func captureConnect(t *testing.T, cfg *Config) *packets.Connect {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = StartMQTT(ctx, cfg, nil, nil)
+		_ = StartMQTT(ctx, cfg, nil, NewHealthCheck(30, parked))
 	}()
 	defer func() {
 		cancel()

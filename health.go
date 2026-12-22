@@ -10,27 +10,46 @@ import (
 	"time"
 )
 
+// Health statuses returned by /healthz. statusOK and statusStarting are a 200,
+// the rest a 503.
+const (
+	statusOK           = "ok"
+	statusStarting     = "starting"     // connected, no message yet, still within the threshold
+	statusDisconnected = "disconnected" // no working connection or subscription
+	statusNoMessages   = "no_messages"  // no message since startup, e.g. a wrong topic prefix
+	statusStale        = "stale"        // silent during a drive or charge
+)
+
 // HealthCheck tracks MQTT liveness and exposes an HTTP /healthz endpoint.
+//
+// A parked car may not publish for a day, so silence only counts as a problem
+// during a drive or charge.
 type HealthCheck struct {
 	mu              sync.RWMutex
 	lastMessageTime time.Time
+	connected       func() bool // nil until the MQTT client exists
 	staleThreshold  time.Duration
 	startTime       time.Time
+	vehicleState    func() State
 }
 
 // HealthResponse is returned as JSON from /healthz.
 type HealthResponse struct {
 	Status              string `json:"status"`
+	MQTTConnected       bool   `json:"mqtt_connected"`
+	VehicleState        string `json:"vehicle_state"`
 	LastMessageReceived string `json:"last_message_received"`
 	SinceLastMessage    string `json:"since_last_message"`
 	Uptime              string `json:"uptime"`
 }
 
 // NewHealthCheck creates a new health checker with the given stale threshold.
-func NewHealthCheck(staleMinutes int) *HealthCheck {
+// vehicleState returns the current state of the vehicle state machine.
+func NewHealthCheck(staleMinutes int, vehicleState func() State) *HealthCheck {
 	return &HealthCheck{
 		staleThreshold: time.Duration(staleMinutes) * time.Minute,
 		startTime:      time.Now(),
+		vehicleState:   vehicleState,
 	}
 }
 
@@ -41,43 +60,62 @@ func (h *HealthCheck) RecordMessage() {
 	h.mu.Unlock()
 }
 
-// IsHealthy returns true if a message was received within the stale threshold.
-// Also returns true if no messages have ever been received (still starting up).
-func (h *HealthCheck) IsHealthy() bool {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	if h.lastMessageTime.IsZero() {
-		// No messages yet — give it time to connect
-		return time.Since(h.startTime) < h.staleThreshold
-	}
-	return time.Since(h.lastMessageTime) < h.staleThreshold
+// SetConnectionCheck sets the function that reports whether MQTT is connected
+// and subscribed.
+func (h *HealthCheck) SetConnectionCheck(connected func() bool) {
+	h.mu.Lock()
+	h.connected = connected
+	h.mu.Unlock()
 }
 
-// ServeHTTP handles the /healthz endpoint.
-func (h *HealthCheck) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// check evaluates the current health.
+func (h *HealthCheck) check() HealthResponse {
 	h.mu.RLock()
 	lastMsg := h.lastMessageTime
+	connected := h.connected
 	h.mu.RUnlock()
 
+	state := h.vehicleState()
 	resp := HealthResponse{
-		Uptime: time.Since(h.startTime).Truncate(time.Second).String(),
+		MQTTConnected:       connected != nil && connected(),
+		VehicleState:        state.String(),
+		LastMessageReceived: "never",
+		SinceLastMessage:    "n/a",
+		Uptime:              time.Since(h.startTime).Truncate(time.Second).String(),
 	}
-
-	if lastMsg.IsZero() {
-		resp.LastMessageReceived = "never"
-		resp.SinceLastMessage = "n/a"
-	} else {
+	if !lastMsg.IsZero() {
 		resp.LastMessageReceived = lastMsg.Format(time.RFC3339)
 		resp.SinceLastMessage = time.Since(lastMsg).Truncate(time.Second).String()
 	}
 
+	switch {
+	case !resp.MQTTConnected:
+		resp.Status = statusDisconnected
+	case lastMsg.IsZero() && time.Since(h.startTime) >= h.staleThreshold:
+		resp.Status = statusNoMessages
+	case lastMsg.IsZero():
+		resp.Status = statusStarting
+	case state != StateParked && time.Since(lastMsg) >= h.staleThreshold:
+		resp.Status = statusStale
+	default:
+		resp.Status = statusOK
+	}
+	return resp
+}
+
+// Healthy reports whether the status maps to HTTP 200.
+func (r HealthResponse) Healthy() bool {
+	return r.Status == statusOK || r.Status == statusStarting
+}
+
+// ServeHTTP handles the /healthz endpoint.
+func (h *HealthCheck) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	resp := h.check()
+
 	w.Header().Set("Content-Type", "application/json")
-	if h.IsHealthy() {
-		resp.Status = "ok"
+	if resp.Healthy() {
 		w.WriteHeader(http.StatusOK)
 	} else {
-		resp.Status = "stale"
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
 
@@ -131,7 +169,7 @@ func (h *HealthCheck) StartHealthServer(ctx context.Context, port int) {
 	}()
 }
 
-// StartWatchdog periodically checks for stale MQTT and logs warnings.
+// StartWatchdog periodically checks the health and logs problems.
 func (h *HealthCheck) StartWatchdog(ctx context.Context, interval time.Duration) {
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -142,25 +180,30 @@ func (h *HealthCheck) StartWatchdog(ctx context.Context, interval time.Duration)
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				h.mu.RLock()
-				lastMsg := h.lastMessageTime
-				h.mu.RUnlock()
-
-				if lastMsg.IsZero() {
-					slog.Warn("watchdog: no MQTT messages received since startup",
-						"uptime", time.Since(h.startTime).Truncate(time.Second).String())
-				} else {
-					silence := time.Since(lastMsg)
-					if silence >= h.staleThreshold {
-						slog.Warn("watchdog: no MQTT messages received, subscription may be dead",
-							"since_last_message", silence.Truncate(time.Second).String(),
-							"threshold", h.staleThreshold.String())
-					} else {
-						slog.Debug("watchdog: MQTT healthy",
-							"since_last_message", silence.Truncate(time.Second).String())
-					}
-				}
+				h.logHealth()
 			}
 		}
 	}()
+}
+
+// logHealth logs one watchdog result: a warning if unhealthy, debug otherwise.
+func (h *HealthCheck) logHealth() {
+	resp := h.check()
+	attrs := []any{
+		"vehicle_state", resp.VehicleState,
+		"since_last_message", resp.SinceLastMessage,
+		"uptime", resp.Uptime,
+	}
+
+	switch resp.Status {
+	case statusDisconnected:
+		slog.Warn("watchdog: MQTT not connected or not subscribed", attrs...)
+	case statusNoMessages:
+		slog.Warn("watchdog: no MQTT messages received since startup, check MQTT_TOPIC_PREFIX", attrs...)
+	case statusStale:
+		slog.Warn("watchdog: no MQTT messages during a drive or charge, subscription may be dead",
+			append(attrs, "threshold", h.staleThreshold.String())...)
+	default:
+		slog.Debug("watchdog: MQTT healthy", attrs...)
+	}
 }

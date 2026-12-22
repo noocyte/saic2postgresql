@@ -83,7 +83,7 @@ func main() {
 	}
 
 	// Start health monitoring
-	hc := NewHealthCheck(cfg.StaleMinutes)
+	hc := NewHealthCheck(cfg.StaleMinutes, vs.State)
 	hc.StartHealthServer(ctx, cfg.HealthPort)
 	hc.StartWatchdog(ctx, 5*time.Minute)
 
